@@ -1,0 +1,2 @@
+[2026-05-29 13:42:29] [ENVIADA] Seq=1 Origem=1 Destino=4 Msg='testeee' Caminho=1->2->3->4
+[2026-05-29 13:44:31] [RECEBIDA] Seq=1 Origem=4 Destino=1 Msg='kkkkkkkkkkkkkkkk' 
