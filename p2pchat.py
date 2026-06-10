@@ -5,7 +5,25 @@ from datetime import datetime
 C = {"V": "\033[92m", "A": "\033[93m", "R": "\033[91m", "CI": "\033[96m", "RE": "\033[0m"}
 TIMEOUT, PROB, MAX_PAYLOAD, MAX_TRY = 3, 0.1, 100, 10
 
+# ============================================
+# LEITURA DOS ARQUIVOS DE CONFIGURAÇÃO
+# ============================================
+
 def load_cfg(f, is_enlace=False):
+    # """
+    # Essa função lê arquivos de configuração.
+
+    # Existem dois tipos:
+    # 1) roteador.config -> define cada nó (ID, porta, IP)
+    # 2) enlaces.config -> define conexões entre nós (origem, destino, custo)
+
+    # Exemplo de roteador.config:
+    # A 5000 127.0.0.1
+
+    # Exemplo de enlaces.config:
+    # A B 2
+    # """
+
     res = [] if is_enlace else {}
     try:
         with open(f, "r") as file:
@@ -17,7 +35,21 @@ def load_cfg(f, is_enlace=False):
     except: pass
     return res
 
+# ============================================
+# ALGORITMO DE DIJKSTRA (CAMINHO MÍNIMO)
+# ============================================
+
 def dijkstra(nos, enlaces, src):
+    # """
+    # Esse algoritmo encontra o menor caminho entre um nó origem
+    # e todos os outros nós da rede.
+
+    # Ideia simples:
+    # - Começa no nó origem
+    # - Sempre escolhe o caminho mais barato conhecido
+    # - Vai expandindo até encontrar todos os caminhos mínimos
+    # """
+
     dist, prev, g = {n: float('inf') for n in nos}, {n: None for n in nos}, {n: [] for n in nos}
     dist[src] = 0
     for o, d, c in enlaces:
@@ -31,12 +63,42 @@ def dijkstra(nos, enlaces, src):
                 dist[v] = dist[u] + w; prev[v] = u; heapq.heappush(h, (dist[v], v))
     return dist, prev
 
+# ============================================
+# RECONSTRUÇÃO DO CAMINHO
+# ============================================
+
 def get_path(prev, src, dst):
+    # """
+    # Depois do Dijkstra, temos apenas os "pais".
+    # Aqui reconstruímos o caminho completo.
+
+    # Exemplo:
+    # prev[B] = A
+    # prev[C] = B
+
+    # Caminho A → C:
+    # A → B → C
+    # """
+
     path, curr = [], dst
     while curr: path.append(curr); curr = prev[curr]
     return path[::-1] if path and path[-1] == src else []
 
+# ============================================
+# TABELA DE ROTEAMENTO
+# ============================================
+
 def build_table(me, nos, enlaces):
+    # """
+    # Cada roteador monta sua própria tabela.
+
+    # Exemplo:
+    # destino: C
+    # caminho: A → B → C
+    # próximo salto: B
+    # custo: 5
+    # """
+
     d, p, t = dijkstra(nos, enlaces, me), {}, {}
     for dst in nos:
         if dst == me: continue
@@ -48,7 +110,22 @@ def log(me, cat, seq, src, dst, msg, extra=""):
     with open(f"roteador_{me}.log", "a", encoding="utf-8") as f:
         f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [{cat}] Seq={seq} Orig={src} Dest={dst} Msg='{msg[:MAX_PAYLOAD]}' {extra}\n")
 
+# ============================================
+# CLASSE DE ESTADO (CONTROLE INTERNO)
+# ============================================
+
 class State:
+    # """
+    # Essa classe controla:
+
+    # - números de sequência
+    # - ACKs (confirmações)
+    # - mensagens já processadas
+
+    # Isso evita:
+    # - duplicação de mensagens
+    # - confusão entre ACKs
+    # """
     def __init__(self):
         self.l, self.acks, self.seq, self.proc = threading.Lock(), {}, 0, {}
     def next_seq(self):
@@ -69,7 +146,21 @@ class State:
 
 def send_udp(s, ip, p, d): s.sendto(json.dumps(d).encode('utf-8'), (ip, p))
 
+# ============================================
+# ENVIO CONFIÁVEL
+# ============================================
+
 def send_rel(s, me, k, pkt, cfgs, hop, st, prev_addr=None):
+    # """
+    # Simula TCP usando UDP:
+
+    # - envia pacote
+    # - espera ACK
+    # - se não receber, reenvia
+
+    # Isso garante confiabilidade
+    # """
+
     ev = st.wait_ack(k)
     ok = False
     for i in range(1, MAX_TRY + 1):
@@ -82,7 +173,16 @@ def send_rel(s, me, k, pkt, cfgs, hop, st, prev_addr=None):
     if not ok: print(f"  {C['R']}[Roteador {me}] FALHA: Seq={k[1]} após {MAX_TRY} tentativas{C['RE']}")
     return ok
 
+# ============================================
+# RECEBIMENTO DE PACOTES
+# ============================================
+
 def receiver(s, me, cfgs, st):
+    # """
+    # Essa função fica rodando para sempre,
+    # recebendo mensagens da rede.
+    # """
+
     while True:
         try:
             d, addr = s.recvfrom(4096)
@@ -115,7 +215,17 @@ def show_t(me, t):
     for d, i in sorted(t.items()): print(f"{d:<10} {i['hop']:<10} {i['cost']:<8} {' -> '.join(i['path'])}")
     print(f"{'='*60}{C['RE']}")
 
+# ============================================
+# INTERFACE DO USUÁRIO
+# ============================================
+
 def ui(s, me, cfgs, t, st):
+    # """
+    # Permite ao usuário interagir:
+    # - enviar mensagens
+    # - ver tabela
+    # """
+
     print(f"\n{C['V']}[Roteador {me}] Porta {cfgs[me]['porta']}{C['RE']}")
     show_t(me, t)
     while True:
@@ -134,7 +244,22 @@ def ui(s, me, cfgs, t, st):
             log(me, "ENVIADA", seq, me, d, msg, f"Caminho={'->'.join(path)}")
             send_rel(s, me, (me, seq), pkt, cfgs, hop, st)
 
+# ============================================
+# MAIN (INÍCIO DO PROGRAMA)
+# ============================================
+
 def main():
+
+    # """
+    # Aqui tudo começa:
+
+    # 1. Lê configurações
+    # 2. Calcula rotas (Dijkstra)
+    # 3. Abre socket
+    # 4. Inicia thread de recepção
+    # 5. Abre interface
+    # """
+
     if len(sys.argv) < 2: print("Uso: python p2pchat.py <ID>"); sys.exit(1)
     me = sys.argv[1]
     cfgs, enl = load_cfg("roteador.config"), load_cfg("enlaces.config", True)
